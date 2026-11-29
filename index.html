@@ -1,0 +1,733 @@
+<!doctype html>
+<!-- Visual style adapted from Spaceship IDE by Chuanqi Sun, MIT License: https://github.com/chuanqisun/spaceship -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>rewind</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⏪</text></svg>" />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource-variable/jetbrains-mono/index.css" />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16/dist/katex.min.css" />
+    <style>
+      :root {
+        color-scheme: dark;
+        /* White ink in five steps on black; orange only for what is changing right now. */
+        --bg: #000;
+        --ink: #fff;
+        --ink-2: rgb(255 255 255 / 0.64);
+        --ink-3: rgb(255 255 255 / 0.4);
+        --ink-4: rgb(255 255 255 / 0.22);
+        --ink-5: rgb(255 255 255 / 0.1);
+        --hot: #ff5a1f;
+        --hot-wash: rgb(255 90 31 / 0.38);
+        --hair: 1px;
+        --text-size: 11px;
+        --line: 18px;
+        --numeral-size: 9px;
+        --tray-height: 18px;
+        --padding: 32px;
+        --gap: 8px;
+        --fast: 120ms;
+        --fade: 450ms;
+        scrollbar-gutter: stable;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          var(--text-size) "JetBrains Mono Variable",
+          monospace;
+        -webkit-font-smoothing: antialiased;
+      }
+      body {
+        margin: 0;
+        padding-bottom: var(--tray-height);
+      }
+      main {
+        width: clamp(30ch, 100% - 2 * var(--padding), 64ch);
+        margin-inline: auto;
+        padding-block: var(--padding);
+      }
+      input,
+      button {
+        font: inherit;
+      }
+      #ask input {
+        box-sizing: border-box;
+        width: 100%;
+        margin-bottom: var(--line);
+        padding: 0 0 2px;
+        border: none;
+        border-bottom: var(--hair) solid var(--ink-5);
+        background: none;
+        color: var(--ink);
+        line-height: var(--line);
+
+        &::placeholder {
+          color: var(--ink-4);
+        }
+        &:focus {
+          border-color: var(--hot);
+          outline: none;
+        }
+      }
+      #text {
+        white-space: pre-wrap;
+        line-height: var(--line);
+        cursor: pointer;
+
+        &::selection,
+        *::selection {
+          background: var(--hot-wash);
+          color: inherit;
+        }
+        /* Every new token arrives orange and cools to white: the tip of the answer is what is changing. */
+        [data-i] {
+          animation: cool var(--fade) ease-out;
+        }
+        /* The whole word under the pointer lights up, not the token: "Rewrite", not "Rew". */
+        .hover,
+        .hover * {
+          color: var(--hot);
+        }
+      }
+      /* Pick what a knot asks for (knot mode "choose"). A native popover: Esc or a click elsewhere dismisses it. */
+      #chooser {
+        position: fixed;
+        inset: auto;
+        margin: 0;
+        padding: 0;
+        border: var(--hair) solid var(--ink-3);
+        background: var(--bg);
+        color: var(--ink-2);
+        font-size: var(--numeral-size);
+        line-height: var(--tray-height);
+
+        &:popover-open {
+          display: flex;
+        }
+        button {
+          padding: 0 var(--gap);
+          border: none;
+          background: none;
+          color: inherit;
+          cursor: pointer;
+          & + button {
+            border-left: var(--hair) solid var(--ink-5);
+          }
+          &:hover {
+            color: var(--hot);
+          }
+        }
+        b {
+          margin-right: 0.5ch;
+          font-weight: inherit;
+          color: var(--ink-4);
+        }
+      }
+      @keyframes blink {
+        50% {
+          color: var(--hot);
+        }
+      }
+      @keyframes cool {
+        from {
+          color: var(--hot);
+        }
+      }
+      /* Mark the knot, not the space in front of it: the mark sits on each run inside a token, and a token's leading space is its own "gap" run. */
+      .knot > * {
+        text-decoration: underline var(--hot);
+        text-underline-position: under;
+      }
+      /* A dragged phrase stays lit until its knot is tied, or the chooser is dismissed. */
+      .picked > * {
+        background: var(--hot-wash);
+      }
+      .knot-start > .gap {
+        text-decoration: none;
+      }
+      .picked-start > .gap {
+        background: none;
+      }
+      .connective {
+        color: var(--ink-3);
+      }
+      /* Markdown, painted onto the token spans so every token stays clickable. Uniform size, as in Spaceship: headings are weight, not scale. */
+      .md {
+        display: none;
+      }
+      .h,
+      .b {
+        font-weight: 700;
+      }
+      .h {
+        color: var(--ink);
+      }
+      .i {
+        font-style: italic;
+      }
+      .c,
+      .pre {
+        background: var(--ink-5);
+      }
+      .tex {
+        color: var(--ink-3);
+      }
+      .math {
+        cursor: pointer;
+        &:hover {
+          color: var(--hot);
+        }
+        &.display {
+          display: block;
+          text-align: center;
+        }
+        .katex {
+          font-size: 1.15em;
+        }
+      }
+      /* What the model wrote ahead, shown only while paused: read it, but it can't be knotted until it is really shown. */
+      .peek {
+        color: var(--ink-4);
+        pointer-events: none;
+        user-select: none;
+        &::before {
+          content: " ahead › ";
+          color: var(--ink-5);
+        }
+      }
+      /* Under: the untie hangs below the knotted line, the line stays. A word knot's untie always hangs: it explains a word, it can't stand in for the line. */
+      body[data-untie="under"] .aside,
+      .aside.word {
+        display: block;
+        margin: 0 0 var(--line) 2ch;
+        padding-left: 1ch;
+        border-left: var(--hair) solid var(--ink-3);
+        color: var(--ink-2);
+
+        &::before {
+          content: attr(data-label);
+          display: block;
+          color: var(--ink-4);
+          font-size: var(--numeral-size);
+        }
+      }
+      /* Replace: a knotted line and its cue disappear; the untie reads in their place. */
+      body[data-untie="replace"] :is(.knotted, .aside:not(.word) > .connective) {
+        display: none;
+      }
+      #tray {
+        position: fixed;
+        inset: auto 0 0;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        height: var(--tray-height);
+        border-top: var(--hair) solid var(--ink-5);
+        background: var(--bg);
+        color: var(--ink-3);
+        font-size: var(--numeral-size);
+        line-height: var(--tray-height);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+
+        > *,
+        [data-field] {
+          padding-inline: var(--gap);
+          & + * {
+            border-left: var(--hair) solid var(--ink-5);
+          }
+        }
+        b {
+          display: inline-block;
+          min-width: 3ch;
+          margin-left: 0.5ch;
+          font-weight: inherit;
+          color: var(--ink);
+        }
+        button {
+          border: none;
+          background: none;
+          color: var(--ink-2);
+          cursor: pointer;
+          &:hover {
+            color: var(--ink);
+          }
+        }
+        #status {
+          display: contents;
+        }
+        #status[data-streaming] [data-field="state"] b {
+          color: var(--hot);
+        }
+        #status[data-paused] [data-field="state"] b {
+          animation: blink 1s steps(1) infinite;
+        }
+        #pause {
+          min-width: 6ch;
+        }
+        #sound[aria-pressed="false"] {
+          color: var(--ink-4);
+        }
+      }
+      #wpm {
+        width: 4ch;
+        margin-left: 0.5ch;
+        padding: 0;
+        border: none;
+        background: none;
+        color: var(--ink);
+        appearance: textfield;
+        &::-webkit-inner-spin-button {
+          appearance: none;
+        }
+        &:focus {
+          color: var(--hot);
+          outline: none;
+        }
+      }
+      #calibration {
+        width: min(48ch, 100% - 2 * var(--padding));
+        padding: calc(2 * var(--gap));
+        border: var(--hair) solid var(--ink-3);
+        background: var(--bg);
+        color: var(--ink);
+        line-height: var(--line);
+
+        &::backdrop {
+          background: rgb(0 0 0 / 0.7);
+        }
+        form {
+          display: grid;
+          gap: var(--gap);
+        }
+        h2,
+        p {
+          margin: 0;
+          font: inherit;
+        }
+        .note {
+          color: var(--ink-2);
+        }
+        .actions {
+          display: flex;
+          justify-content: end;
+          gap: var(--gap);
+          button[value="done"] {
+            color: var(--bg);
+            background: var(--hot);
+            border: var(--hair) solid var(--hot);
+          }
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <form id="ask"><input name="q" placeholder="ask anything · click a word to knot it · right-click to choose" autocomplete="off" autofocus /></form>
+      <div id="text"></div>
+    </main>
+    <footer id="tray">
+      <label title="reading speed, words per minute">wpm<input id="wpm" type="number" min="60" max="1500" step="10" /></label>
+      <button id="calibrate" type="button">calibrate</button>
+      <button id="ahead" type="button" title="tokens written ahead of what you have read">ahead<b></b></button>
+      <button id="knot-mode" type="button" title="what a left-click knot asks for: the model decides (auto), you pick (choose), or always 'meaning' (fixed, the old baseline). Right-click always lets you pick.">knot<b></b></button>
+      <button id="untie-mode" type="button" title="where a strand goes: under the knotted line, or replacing it">strand<b></b></button>
+      <button id="pause" type="button" title="space">pause</button>
+      <button id="stop" type="button" title="esc: end the answer here">stop</button>
+      <button id="sound" type="button" aria-pressed="true" title="interface sounds">♪<b>on</b></button>
+      <output id="status">
+        <span data-field="state">state<b>idle</b></span>
+        <span data-field="knots">knots<b>0</b></span>
+        <span data-field="unread" title="tokens written but never shown">unread<b>0</b></span>
+        <span data-field="dropped" title="tokens shown, then cut by a knot">dropped<b>0</b></span>
+      </output>
+    </footer>
+    <div id="chooser" popover>
+      <button type="button" data-intent="meaning"><b>1</b>meaning</button>
+      <button type="button" data-intent="how"><b>2</b>how</button>
+      <button type="button" data-intent="why"><b>3</b>why</button>
+      <button type="button" data-intent="example"><b>4</b>example</button>
+      <button type="button" data-intent="simpler"><b>5</b>simpler</button>
+    </div>
+    <dialog id="calibration" closedby="any">
+      <form method="dialog">
+        <h2>calibrate</h2>
+        <p class="note">Read this at your normal pace, the way you would read an answer you want to understand. Press done when you finish.</p>
+        <p id="sample">
+          A river carries more than water. As it slows on the inside of a bend, it drops the sand it was holding, and a bank grows there.
+          On the outside of the bend the water runs faster and wears the bank away. Over years the bend deepens and swings wider, until
+          the river cuts across its own loop during a flood and leaves the old curve behind as a quiet, crescent shaped lake.
+        </p>
+        <p class="actions">
+          <button value="abort" formnovalidate>abort</button>
+          <button value="done" autofocus>done</button>
+        </p>
+      </form>
+    </dialog>
+    <script type="module">
+      import { paint } from "./markdown.js"
+      import { isSoundOn, setSoundOn, sounds, startSound } from "./sound.js"
+      const $ = (selector) => document.querySelector(selector)
+      const text = $("#text")
+      const post = (path, body) => fetch(path, { method: "POST", body: JSON.stringify(body) })
+      const AHEAD_STEPS = [0, 20, 80]
+      // Characters per second = wpm / 10, a fixed 6 characters per word. Calibration measures in the same unit, so it cancels out.
+      const KNOT_MODES = ["auto", "choose", "fixed"]
+      const settings = {
+        wpm: +localStorage.wpm || 250,
+        ahead: +(localStorage.ahead ?? 20),
+        untie: localStorage.untie || "under",
+        knot: localStorage.knot || "auto",
+      }
+      let current = text // the element new tokens go into: the answer, or a strand
+      let block = [] // token spans of the markdown block being written; painted again on every token
+      let blockDone = false
+      let word = "" // text of the word the last token belongs to; tokens of one word share a data-w
+      let words = 0
+      const LETTER = /[\p{L}\p{N}_]/u
+
+      // KaTeX loads on the side; until it arrives (or if offline) math shows as its source.
+      let katex
+      import("https://cdn.jsdelivr.net/npm/katex@0.16/dist/katex.mjs").then((module) => (katex = module.default)).catch(() => {})
+      const texCache = new Map()
+      const typeset = (tex, display) => {
+        const key = display + tex
+        if (!texCache.has(key) && katex) texCache.set(key, katex.renderToString(tex, { displayMode: display, throwOnError: false }))
+        return texCache.get(key)
+      }
+
+      // Repaint the block's token spans in place. Each span keeps its data-i, so knots still map to tokens.
+      function render(spans) {
+        const src = spans.map((span) => span.raw).join("")
+        const { cls, maths, open } = paint(src)
+        const starts = []
+        let offset = 0
+        for (const span of spans) starts.push(offset), (offset += span.raw.length)
+        const tokenAt = (k) => spans[starts.findLastIndex((s) => s <= k)].dataset.i
+        const hosts = new Map(
+          maths.map((m) => {
+            const host = document.createElement("span")
+            host.className = m.display ? "math display" : "math"
+            host.dataset.knot = `${tokenAt(m.start)}-${tokenAt(m.end - 1)}` // clicking an equation knots all of it
+            const html = typeset(m.tex.trim(), m.display)
+            html ? (host.innerHTML = html) : (host.textContent = m.tex)
+            return [m.start, host]
+          }),
+        )
+        spans.forEach((span, n) => {
+          const parts = []
+          const gapEnd = starts[n] + span.raw.match(/^\s*/)[0].length // the token's leading space: never underlined or lit
+          for (let k = starts[n], end = starts[n] + span.raw.length; k < end; ) {
+            if (hosts.has(k)) parts.push(hosts.get(k))
+            let e = k + 1
+            while (e < end && cls[e] === cls[k] && !hosts.has(e) && e !== gapEnd) e++
+            const run = document.createElement("span")
+            run.className = (cls[k] + (k < gapEnd ? " gap" : "")).trim()
+            run.textContent = src.slice(k, e)
+            parts.push(run)
+            k = e
+          }
+          span.replaceChildren(...parts)
+        })
+        return !open && /\n[ \t]*\n\s*$/.test(src) // a blank line outside code and math ends the block
+      }
+
+      function apply() {
+        Object.assign(localStorage, settings)
+        $("#wpm").value = settings.wpm
+        $("#ahead b").textContent = settings.ahead
+        $("#untie-mode b").textContent = settings.untie
+        $("#knot-mode b").textContent = settings.knot
+        document.body.dataset.untie = settings.untie
+        post("/settings", { cps: settings.wpm / 10, ahead: settings.ahead })
+      }
+
+      function show(event) {
+        for (const key of ["knots", "unread", "dropped"]) if (key in event) $(`[data-field="${key}"] b`).textContent = event[key]
+      }
+
+      let paused = false
+      function setState(state) {
+        $('[data-field="state"] b').textContent = state
+        $("#status").toggleAttribute("data-streaming", state === "writing")
+        $("#status").toggleAttribute("data-paused", state === "paused")
+      }
+
+      let epoch = 0 // bumps on every ask and knot; a knot sent against an older epoch is ignored by the server
+      const handle = {
+        reset(event) {
+          epoch = event.epoch
+          text.replaceChildren()
+          current = text
+          block = []
+          word = ""
+          show({ knots: 0, unread: 0, dropped: 0 })
+          setState("writing")
+        },
+        token({ i, text: piece, kind }) {
+          const span = document.createElement("span")
+          span.dataset.i = i
+          span.className = kind
+          const opens = current.lastChild?.classList?.contains("aside") || (current !== text && !current.querySelector("[data-i]"))
+          span.raw = opens ? piece.trimStart() : piece // no stray space under a box, or at the top of one
+          current.append(span)
+          if (blockDone) (block = []), (blockDone = false) // kept until now so a strand's end can still trim and repaint it
+          block.push(span)
+          blockDone = render(block)
+          // Same rule as the server's checker: "Rew"+"rite", "well"+"-"+"known", "doesn"+"'t" are one word; a lone comma is none.
+          const continues = (/[\p{L}\p{N}_]$/u.test(word) &&/^([\p{L}\p{N}_]|['’-])/u.test(piece)) || (/[\p{L}\p{N}_]['’-]$/u.test(word) && /^[\p{L}\p{N}_]/u.test(piece))
+          if (continues) word += piece
+          else if (LETTER.test(piece)) (word = piece), words++
+          else word = ""
+          if (word) span.dataset.w = words
+        },
+        untie_start({ line, words, intent }) {
+          const strand = document.createElement("span")
+          strand.className = line ? "aside" : "aside word" // not "untie": that is the class of the tokens inside it
+          let depth = 1 // strand 2 explains something inside strand 1
+          for (let el = current; el !== text; el = el.parentElement) depth += el.classList.contains("aside")
+          strand.dataset.label = [`strand ${depth}`, intent, words].filter(Boolean).join(" · ") // e.g. strand 2 · how · equation
+          sounds.strand(depth)
+          current.append(strand)
+          current = strand
+          block = []
+          word = ""
+        },
+        untie_end() {
+          const last = block.at(-1) // no blank lines at the bottom of a box
+          if (last) (last.raw = last.raw.trimEnd()), render(block)
+          block = []
+          current = text // a knot always cuts at a sentence end, so what follows a strand is the answer again
+          block = []
+          word = ""
+        },
+        knot(event) {
+          epoch = event.epoch
+          block = []
+          word = ""
+          for (const peek of text.querySelectorAll(".peek")) peek.remove()
+          unpick()
+          for (const span of text.querySelectorAll("[data-i]")) {
+            const i = +span.dataset.i
+            if (i > event.cut) span.remove()
+            else if (i >= event.sentence) {
+              if (event.line) span.classList.add("knotted")
+              if (i >= event.start && i <= event.end) span.classList.add("knot")
+              if (i === event.start) span.classList.add("knot-start")
+            }
+          }
+          for (const empty of text.querySelectorAll(".aside:not(:has([data-i]))")) empty.remove()
+          current = text.querySelector(`[data-i="${event.cut}"]`).parentElement
+          show(event)
+          setState("writing")
+        },
+        done(event) {
+          show(event)
+          setState("done")
+          if (!stopping) sounds.done() // a stopped answer already sounded its stop
+          stopping = false
+        },
+        error() {
+          setState("error")
+          sounds.error()
+        },
+        paused(event) {
+          paused = event.paused
+          $("#pause").textContent = paused ? "resume" : "pause"
+          for (const peek of text.querySelectorAll(".peek")) peek.remove()
+          if (paused && event.peek) {
+            const peek = document.createElement("span")
+            peek.className = "peek"
+            peek.textContent = event.peek
+            current.append(peek)
+          }
+          if (paused) setState("paused")
+          else if ($('[data-field="state"] b').textContent === "paused") setState("writing")
+        },
+      }
+
+      new EventSource("/events").onmessage = (message) => {
+        const event = JSON.parse(message.data)
+        handle[event.type]?.(event)
+      }
+
+      // Click a word: knot that word. Shift-click: the whole line. Drag: a phrase. Click an equation: all of it.
+      // Spaces and punctuation have no data-w, so a click on them does nothing; the server checks the same way.
+      const wordOf = (span) => (span?.dataset.w ? [...text.querySelectorAll(`[data-w="${span.dataset.w}"]`)] : [])
+      let lit = []
+      text.addEventListener("mouseover", (event) => {
+        const next = event.target.closest("[data-knot]") ? [] : wordOf(event.target.closest("[data-w]"))
+        if (next[0] === lit[0]) return
+        for (const span of lit) span.classList.remove("hover")
+        lit = next
+        for (const span of lit) span.classList.add("hover")
+        if (lit.length) sounds.hover(event.clientX)
+      })
+      // What a click points at, as [start, end, line]: an equation whole, the line with shift, else the word. Null on a space or punctuation.
+      function pointed(event) {
+        const math = event.target.closest("[data-knot]")
+        const span = event.target.closest("[data-i]")
+        const word = wordOf(span)
+        if (math) return [...math.dataset.knot.split("-").map(Number), false]
+        if (span && event.shiftKey) return [+span.dataset.i, +span.dataset.i, true]
+        return word.length ? [+word[0].dataset.i, +word.at(-1).dataset.i, false] : null
+      }
+      // A right-drag lights whole words from where it started to the pointer; on release (contextmenu) the chooser opens for them.
+      // Browsers don't select text with the right button, so the drag is tracked here.
+      let rightDrag
+      const wordEnds = (span) => (wordOf(span).length ? [+wordOf(span)[0].dataset.i, +wordOf(span).at(-1).dataset.i] : [+span.dataset.i, +span.dataset.i])
+      const dragRange = ({ from, to }) => [Math.min(...wordEnds(from), ...wordEnds(to)), Math.max(...wordEnds(from), ...wordEnds(to))]
+      text.addEventListener("mousedown", (event) => {
+        if (event.shiftKey) event.preventDefault() // shift-click knots a line; don't let it extend a selection
+        if (event.button === 2) rightDrag = { from: event.target.closest("[data-i]"), to: undefined }
+      })
+      text.addEventListener("mousemove", (event) => {
+        const to = event.target.closest("[data-i]")
+        if (!rightDrag?.from || !(event.buttons & 2) || !to || to === (rightDrag.to ?? rightDrag.from)) return
+        rightDrag.to = to
+        pick(...dragRange(rightDrag))
+      })
+      text.addEventListener("mouseup", (event) => {
+        if (event.button !== 0) return // right-click is the contextmenu handler's
+        const selection = getSelection()
+        if (event.detail > 1) return selection.removeAllRanges() // a double click: its first click already knotted the word
+        if (!selection.isCollapsed) {
+          const spans = [...text.querySelectorAll("[data-i]")].filter((span) => selection.containsNode(span, true))
+          selection.removeAllRanges()
+          if (spans.some((span) => span.dataset.w)) tie(+spans[0].dataset.i, +spans.at(-1).dataset.i, false, event) // else only spaces and punctuation
+          return
+        }
+        const target = pointed(event)
+        if (target) tie(...target, event)
+      })
+      // Right-click: you pick what to explain, whatever the knot mode. On a space or punctuation the browser's own menu stays.
+      // Listened for on the whole page: a right-drag may be released outside the text.
+      document.addEventListener("contextmenu", (event) => {
+        const drag = rightDrag
+        rightDrag = undefined
+        if (drag?.from && drag.to) {
+          event.preventDefault()
+          const [start, end] = dragRange(drag)
+          const spans = [...text.querySelectorAll("[data-i]")].filter((span) => +span.dataset.i >= start && +span.dataset.i <= end)
+          if (spans.some((span) => span.dataset.w)) tie(start, end, false, event, true)
+          else unpick() // only spaces and punctuation
+          return
+        }
+        const target = text.contains(event.target) && pointed(event)
+        if (!target) return
+        event.preventDefault()
+        tie(...target, event, true)
+      })
+
+      // The browser's selection would vanish on the next repaint of its block, so the knot's words are kept lit by a class until it is tied.
+      const unpick = () => text.querySelectorAll(".picked").forEach((span) => span.classList.remove("picked", "picked-start"))
+      function pick(start, end) {
+        unpick()
+        for (const span of text.querySelectorAll("[data-i]")) {
+          const i = +span.dataset.i
+          if (i >= start && i <= end) span.classList.add("picked", ...(i === start ? ["picked-start"] : []))
+        }
+      }
+
+      // Knot mode, for a left-click: auto lets the model pick what to explain (meaning, how, why, example, simpler),
+      // choose asks you (as a right-click always does), fixed always asks for meaning: the old baseline, kept for ablations.
+      const chooser = $("#chooser")
+      let pending
+      function tie(start, end, line, event, asking = settings.knot === "choose") {
+        const knot = { start, end, line, epoch, intent: settings.knot === "fixed" && !asking ? "meaning" : undefined }
+        if (!line) pick(start, end)
+        if (!asking) return post("/knot", knot), sounds.knot(event.clientX)
+        pending = knot
+        chooser.style.left = `${event.clientX}px`
+        chooser.style.top = `${event.clientY + 12}px`
+        setTimeout(() => chooser.showPopover()) // after this click is over, or its light dismiss closes the popover at once
+        sounds.chooserOpen(event.clientX)
+      }
+      const choose = (intent) => {
+        post("/knot", { ...pending, intent })
+        pending = undefined
+        chooser.hidePopover()
+        sounds.chooserPick(parseFloat(chooser.style.left))
+      }
+      chooser.addEventListener("click", (event) => event.target.closest("[data-intent]") && choose(event.target.closest("[data-intent]").dataset.intent))
+      chooser.addEventListener("toggle", (event) => {
+        if (event.newState !== "closed" || !pending) return // closed by a pick: the knot is on its way
+        pending = undefined // dismissed: Esc or a click elsewhere
+        unpick()
+        sounds.chooserCancel(parseFloat(chooser.style.left))
+      })
+
+      $("#ask").addEventListener("submit", (event) => {
+        event.preventDefault()
+        const question = event.target.q.value.trim()
+        if (question) post("/ask", { question })
+      })
+
+      let stopping = false
+      const togglePause = () => (post("/pause", { paused: !paused }), paused ? sounds.resume() : sounds.pause())
+      const stop = () => {
+        stopping = true
+        post("/stop", {})
+        sounds.stop()
+      }
+      $("#pause").addEventListener("click", togglePause)
+      $("#stop").addEventListener("click", stop)
+      document.addEventListener("keydown", (event) => {
+        if (chooser.matches(":popover-open")) {
+          const button = chooser.querySelectorAll("button")[+event.key - 1]
+          if (button) choose(button.dataset.intent)
+          return // Esc closes the chooser natively; it must not also stop the answer
+        }
+        if (event.target.matches("input") || document.querySelector("dialog[open]")) return
+        if (event.code === "Space" && !event.target.matches("button")) event.preventDefault(), togglePause() // a focused button already clicks on space
+        if (event.code === "Escape") stop()
+      })
+
+      $("#wpm").addEventListener("change", (event) => {
+        settings.wpm = Math.min(Math.max(+event.target.value || 250, 60), 1500)
+        apply()
+      })
+      for (const id of ["#ahead", "#knot-mode", "#untie-mode"]) $(id).addEventListener("click", (event) => sounds.toggle(event.clientX))
+      startSound()
+      const showSound = () => {
+        $("#sound").setAttribute("aria-pressed", isSoundOn())
+        $("#sound b").textContent = isSoundOn() ? "on" : "off"
+      }
+      $("#sound").addEventListener("click", (event) => {
+        setSoundOn(!isSoundOn())
+        showSound()
+        sounds.toggle(event.clientX) // silent when just muted
+      })
+      showSound()
+      $("#ahead").addEventListener("click", () => {
+        settings.ahead = AHEAD_STEPS[(AHEAD_STEPS.indexOf(settings.ahead) + 1) % AHEAD_STEPS.length]
+        apply()
+      })
+      $("#knot-mode").addEventListener("click", () => {
+        settings.knot = KNOT_MODES[(KNOT_MODES.indexOf(settings.knot) + 1) % KNOT_MODES.length]
+        apply()
+      })
+      $("#untie-mode").addEventListener("click", () => {
+        settings.untie = settings.untie === "under" ? "replace" : "under"
+        apply()
+      })
+
+      const calibration = $("#calibration")
+      let calibrationStart
+      $("#calibrate").addEventListener("click", () => {
+        calibration.returnValue = ""
+        calibration.showModal()
+        calibrationStart = performance.now()
+      })
+      calibration.addEventListener("close", () => {
+        if (calibration.returnValue !== "done") return
+        const seconds = (performance.now() - calibrationStart) / 1000
+        const chars = $("#sample").textContent.replace(/\s+/g, " ").trim().length
+        settings.wpm = Math.min(Math.max(Math.round(chars / seconds) * 10, 60), 1500)
+        apply()
+      })
+
+      apply()
+    </script>
+  </body>
+</html>
